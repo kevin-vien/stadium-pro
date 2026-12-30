@@ -1,0 +1,319 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  STAFF
+  OWNER
+  ADMIN
+}
+
+enum SportType {
+  FOOTBALL_5
+  FOOTBALL_7
+  FOOTBALL_11
+  PICKLEBALL
+  TENNIS
+  BADMINTON
+  GOLF
+  TABLE_TENNIS
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  CONFLICT_REFUND_NEEDED
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  CANCELLED
+  EXPIRED
+  FAILED
+  REFUND_NEEDED
+  REFUNDED
+}
+
+enum RecurringStatus {
+  UNPAID
+  PENDING
+  ACTIVE
+  REJECTED
+  CANCELLED
+}
+
+enum SubscriptionPlan {
+  MONTHLY_1
+  QUARTERLY_3
+  YEARLY_12
+}
+
+enum SubscriptionStatus {
+  UNPAID
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum MatchQueueStatus {
+  WAITING
+  MATCHED
+  CANCELLED
+  EXPIRED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  passwordHash  String?
+  fullName      String
+  phone         String?
+  avatarUrl     String?
+  role          Role           @default(USER)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  bookings           Booking[]
+  recurringBookings  RecurringBooking[]
+  ownerSubscriptions OwnerSubscription[]
+  matchRequests      MatchRequest[]
+  ownedStadiums      Stadium[]           @relation("OwnedStadiums")
+  reviews            Review[]
+  notifications      Notification[]
+}
+
+model Stadium {
+  id          String    @id @default(cuid())
+  ownerId     String?
+  owner       User?     @relation("OwnedStadiums", fields: [ownerId], references: [id])
+  name        String
+  slug        String    @unique
+  description String
+  address     String
+  city        String
+  district    String
+  lat         Float?
+  lng         Float?
+  images      String[]
+  amenities   String[]
+  openTime    String    @default("05:00")
+  closeTime   String    @default("23:00")
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  fields        Field[]
+  reviews       Review[]
+  matchRequests MatchRequest[]
+
+  @@index([ownerId])
+}
+
+model Field {
+  id          String      @id @default(cuid())
+  stadiumId   String
+  stadium     Stadium     @relation(fields: [stadiumId], references: [id], onDelete: Cascade)
+  name        String
+  sportType   SportType
+  basePrice   Int
+  isActive    Boolean     @default(true)
+
+  priceRules        PriceRule[]
+  bookings          Booking[]
+  recurringBookings RecurringBooking[]
+  matchRequests     MatchRequest[]
+}
+
+model PriceRule {
+  id        String   @id @default(cuid())
+  fieldId   String
+  field     Field    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  dayOfWeek Int[]
+  startTime String
+  endTime   String
+  price     Int
+}
+
+model AddonService {
+  id       String  @id @default(cuid())
+  name     String
+  price    Int
+  unit     String
+  isActive Boolean @default(true)
+}
+
+model Voucher {
+  id           String       @id @default(cuid())
+  code         String       @unique
+  description  String
+  discountType DiscountType
+  value        Int
+  maxUses      Int          @default(100)
+  usedCount    Int          @default(0)
+  expiresAt    DateTime
+  isActive     Boolean      @default(true)
+}
+
+model Booking {
+  id             String        @id @default(cuid())
+  bookingCode    String        @unique
+  userId         String
+  user           User          @relation(fields: [userId], references: [id])
+  fieldId        String
+  field          Field         @relation(fields: [fieldId], references: [id])
+  date           String
+  startTime      String
+  endTime        String
+  totalPrice     Int
+  discountAmount Int           @default(0)
+  finalPrice     Int
+  addons         Json?
+  status         BookingStatus @default(PENDING)
+  paymentMethod  String        @default("VIETQR")
+  qrCheckInToken String?       @unique
+  payments       Payment[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([fieldId, date])
+}
+
+model Payment {
+  id                  String             @id @default(cuid())
+  bookingId           String?
+  booking             Booking?           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  recurringBookingId  String?
+  recurringBooking    RecurringBooking?  @relation(fields: [recurringBookingId], references: [id], onDelete: Cascade)
+  ownerSubscriptionId String?
+  ownerSubscription   OwnerSubscription? @relation(fields: [ownerSubscriptionId], references: [id], onDelete: Cascade)
+  orderCode           BigInt             @unique
+  amount              Int
+  paidAmount          Int?
+  provider            String             @default("PAYOS")
+  checkoutUrl         String?
+  qrCode              String?
+  status              PaymentStatus      @default(PENDING)
+  expiresAt           DateTime?
+  webhookData         Json?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([bookingId, status])
+  @@index([recurringBookingId, status])
+  @@index([ownerSubscriptionId, status])
+}
+
+model OwnerSubscription {
+  id            String             @id @default(cuid())
+  orderCodeText String             @unique
+  userId        String
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan
+  durationDays  Int
+  amount        Int
+  status        SubscriptionStatus @default(UNPAID)
+  startsAt      DateTime?
+  expiresAt     DateTime?
+  payments      Payment[]
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([userId, status, expiresAt])
+}
+
+model RecurringBooking {
+  id              String          @id @default(cuid())
+  contractCode    String          @unique
+  userId          String
+  user            User            @relation(fields: [userId], references: [id])
+  fieldId         String
+  field           Field           @relation(fields: [fieldId], references: [id])
+  daysOfWeek      Int[]
+  startTime       String
+  endTime         String
+  startDate       String
+  endDate         String
+  weeks           Int             @default(4)
+  totalSessions   Int
+  pricePerSession Int
+  totalPrice      Int
+  note            String?
+  guestToken      String?
+  status          RecurringStatus @default(UNPAID)
+  payments        Payment[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([fieldId, status])
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  stadiumId String
+  stadium   Stadium  @relation(fields: [stadiumId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+}
+
+model Article {
+  id        String   @id @default(cuid())
+  title     String
+  slug      String   @unique
+  thumbnail String
+  summary   String
+  content   String
+  createdAt DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("SYSTEM")
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model MatchRequest {
+  id           String           @id @default(cuid())
+  userId       String?
+  user         User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  stadiumId    String
+  stadium      Stadium          @relation(fields: [stadiumId], references: [id], onDelete: Cascade)
+  fieldId      String?
+  field        Field?           @relation(fields: [fieldId], references: [id], onDelete: SetNull)
+  teamName     String
+  contactPhone String
+  sportType    SportType
+  playDate     String
+  startTime    String
+  skillLevel   String           @default("VUI_VE")
+  note         String?
+  status       MatchQueueStatus @default(WAITING)
+  manageToken  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([stadiumId, status, playDate])
+  @@index([status, playDate])
+}
